@@ -4,8 +4,9 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { ShippingQuote, ShippingRate } from "@haru/contracts";
-import { DatabaseService } from "./database.service";
+import { Database } from "./database";
 import { MelhorEnvioClient } from "./melhor-envio.client";
+import { Cache } from "./cache";
 
 export interface QuoteItem {
   slug: string;
@@ -45,22 +46,23 @@ interface RemoteRate {
 export interface DetailedRate extends ShippingRate {
   packages: RemotePackage[];
 }
-const CACHE_MS = 10 * 60000;
+const CACHE_SECONDS = 10 * 60;
 
 @Injectable()
 export class ShippingService {
-  private readonly cache = new Map<string, { at: number; rates: DetailedRate[] }>();
   constructor(
-    private readonly db: DatabaseService,
+    private readonly db: Database,
     private readonly client: MelhorEnvioClient,
+    private readonly cache: Cache,
   ) {}
 
   /** Preço, peso e medidas vêm do banco; do cliente só entram slug e quantidade. */
-  items(input: QuoteItem[]): ShippableItem[] {
+  async items(input: QuoteItem[]): Promise<ShippableItem[]> {
     if (new Set(input.map((i) => i.slug)).size !== input.length)
       throw new BadRequestException("Produto repetido");
-    return input.map(({ slug, quantity }) => {
-      const row = this.db.first<Omit<ShippableItem, "quantity">>(
+    const result: ShippableItem[] = [];
+    for (const { slug, quantity } of input) {
+      const row = await this.db.first<Omit<ShippableItem, "quantity">>(
         `SELECT p.slug,p.name,v.price_cents AS "priceCents",v.weight_g AS "weightG",
          v.width_cm AS "widthCm",v.height_cm AS "heightCm",v.length_cm AS "lengthCm"
          FROM products p JOIN variants v ON v.product_id=p.id
@@ -72,15 +74,16 @@ export class ShippingService {
         throw new ServiceUnavailableException(
           `Produto sem peso ou medidas: ${slug}`,
         );
-      return { ...row, quantity };
-    });
+      result.push({ ...row, quantity });
+    }
+    return result;
   }
 
   async detailed(cep: string, input: QuoteItem[], fresh = false): Promise<DetailedRate[]> {
     const from = process.env.SHIP_FROM_CEP?.replace(/\D/g, "");
     if (!from || from.length !== 8)
       throw new ServiceUnavailableException("SHIP_FROM_CEP não configurada");
-    const items = this.items(input);
+    const items = await this.items(input);
     const payload = {
       from: { postal_code: from },
       to: { postal_code: cep },
@@ -100,9 +103,11 @@ export class ShippingService {
         ? { services: process.env.MELHOR_ENVIO_SERVICES }
         : {}),
     };
-    const key = this.client.environment + JSON.stringify(payload);
-    const hit = this.cache.get(key);
-    if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.rates;
+    const key = `quote:${this.client.environment}:${JSON.stringify(payload)}`;
+    if (!fresh) {
+      const hit = await this.cache.get<DetailedRate[]>(key);
+      if (hit) return hit;
+    }
 
     const data = await this.client.post<RemoteRate[]>("shipment/calculate", payload);
     if (!Array.isArray(data))
@@ -127,9 +132,7 @@ export class ShippingService {
       });
     }
     rates.sort((a, b) => a.priceCents - b.priceCents);
-    if (this.cache.size >= 500)
-      this.cache.delete(this.cache.keys().next().value as string);
-    this.cache.set(key, { at: Date.now(), rates });
+    await this.cache.put(key, rates, CACHE_SECONDS);
     return rates;
   }
 

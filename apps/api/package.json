@@ -9,7 +9,10 @@
     "start": "node --env-file-if-exists=.env dist/main.js",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.cjs",
     "test": "npm run build && node --env-file-if-exists=.env.example --test test/*.test.cjs",
-    "package:set": "node --env-file-if-exists=.env scripts/set-package.cjs"
+    "package:set": "node --env-file-if-exists=.env scripts/set-package.cjs",
+    "worker:dev": "npm run build && wrangler dev",
+    "worker:deploy": "npm run build && wrangler deploy",
+    "d1:migrate": "wrangler d1 migrations apply haru"
   },
   "dependencies": {
     "@haru/contracts": "file:../../packages/contracts",
@@ -28,12 +31,17 @@
     "@nestjs/testing": "^11.0.0",
     "@types/cookie-parser": "^1.4.0",
     "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "concurrently": "^9.2.0",
     "supertest": "^7.1.0",
     "typescript": "^5.9.0",
-    "@types/node": "^24.0.0",
-    "concurrently": "^9.2.0"
+    "wrangler": "^4.172.1"
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "allowScripts": {
+    "workerd@1.20261207.1": true,
+    "esbuild@0.28.2": true
   }
 }

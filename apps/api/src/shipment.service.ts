@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { DatabaseService } from "./database.service";
+import { Database } from "./database";
 import { MelhorEnvioClient, UnknownOutcomeError } from "./melhor-envio.client";
 import { ShippingService, type QuoteItem } from "./shipping.service";
 
@@ -42,7 +42,7 @@ interface RemoteStatus {
 @Injectable()
 export class ShipmentService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly db: Database,
     private readonly client: MelhorEnvioClient,
     private readonly shipping: ShippingService,
   ) {}
@@ -67,20 +67,20 @@ export class ShipmentService {
       ["name", "address", "number", "district", "city", "state_abbr", "postal_code"] as const
     ).filter((k) => !from[k]);
     if (missing.length || (!from.document && !from.company_document))
-      throw new ServiceUnavailableException("Remetente incompleto no .env");
+      throw new ServiceUnavailableException("Remetente incompleto: confira as variáveis SHIP_FROM_*");
     return from;
   }
 
-  find(reference: string): Shipment {
-    const row = this.db.first<Shipment>(
+  async find(reference: string): Promise<Shipment> {
+    const row = await this.db.first<Shipment>(
       "SELECT reference,environment,melhor_envio_id,status,tracking,price_cents FROM shipments WHERE reference=? AND environment=?",
       [reference, this.client.environment],
     );
     if (!row) throw new NotFoundException("Envio não encontrado");
     return row;
   }
-  private set(reference: string, status: string) {
-    this.db.run(
+  private async set(reference: string, status: string) {
+    await this.db.run(
       "UPDATE shipments SET status=?,updated_at=datetime('now') WHERE reference=?",
       [status, reference],
     );
@@ -88,7 +88,7 @@ export class ShipmentService {
 
   async create(reference: string, serviceId: number, to: Recipient, input: QuoteItem[]) {
     const from = this.sender();
-    const items = this.shipping.items(input);
+    const items = await this.shipping.items(input);
     const rate = (await this.shipping.detailed(to.cep, input, true)).find(
       (r) => r.serviceId === serviceId,
     );
@@ -97,7 +97,7 @@ export class ShipmentService {
     if (rate.packages.length !== 1)
       throw new BadRequestException("O envio precisa caber em um único volume");
     const box = rate.packages[0];
-    const { changes } = this.db.run(
+    const { changes } = await this.db.run(
       "INSERT INTO shipments(reference,environment,status) VALUES(?,?,'creating') ON CONFLICT DO NOTHING",
       [reference, this.client.environment],
     );
@@ -144,14 +144,14 @@ export class ShipmentService {
         },
       });
       if (!created.id) throw new UnknownOutcomeError("Resposta sem id do envio");
-      this.db.run(
+      await this.db.run(
         "UPDATE shipments SET melhor_envio_id=?,status='cart',price_cents=?,updated_at=datetime('now') WHERE reference=?",
         [created.id, Math.round(Number(created.price ?? 0) * 100), reference],
       );
     } catch (error) {
       // Recusa clara libera nova tentativa; resultado incerto fica travado para conferência.
-      if (error instanceof UnknownOutcomeError) this.set(reference, "unknown");
-      else this.db.run("DELETE FROM shipments WHERE reference=?", [reference]);
+      if (error instanceof UnknownOutcomeError) await this.set(reference, "unknown");
+      else await this.db.run("DELETE FROM shipments WHERE reference=?", [reference]);
       throw error;
     }
     return this.find(reference);
@@ -159,8 +159,8 @@ export class ShipmentService {
 
   /** Compra a etiqueta com o saldo da carteira. A troca de status impede compra dupla. */
   async buy(reference: string) {
-    const row = this.find(reference);
-    const { changes } = this.db.run(
+    const row = await this.find(reference);
+    const { changes } = await this.db.run(
       "UPDATE shipments SET status='buying',updated_at=datetime('now') WHERE reference=? AND status='cart'",
       [reference],
     );
@@ -169,51 +169,51 @@ export class ShipmentService {
       await this.client.post("shipment/checkout", { orders: [row.melhor_envio_id] });
     } catch (error) {
       // Sem resposta, a compra pode ter ocorrido: use a sincronização antes de repetir.
-      if (!(error instanceof UnknownOutcomeError)) this.set(reference, "cart");
+      if (!(error instanceof UnknownOutcomeError)) await this.set(reference, "cart");
       throw error;
     }
-    this.set(reference, "released");
+    await this.set(reference, "released");
     return this.find(reference);
   }
-  private id(reference: string): string {
-    const row = this.find(reference);
+  private async id(reference: string): Promise<string> {
+    const row = await this.find(reference);
     if (!row.melhor_envio_id)
       throw new ConflictException("Envio sem id: confira no painel do Melhor Envio");
     return row.melhor_envio_id;
   }
   async generate(reference: string) {
-    const id = this.id(reference);
+    const id = await this.id(reference);
     const result = await this.client.post<Record<string, { status?: boolean; message?: string }>>(
       "shipment/generate",
       { orders: [id] },
     );
     if (!result[id]?.status)
       throw new ConflictException(result[id]?.message ?? "Etiqueta não gerada");
-    this.set(reference, "generated");
+    await this.set(reference, "generated");
     return this.find(reference);
   }
   async print(reference: string) {
     const { url } = await this.client.post<{ url: string }>("shipment/print", {
       mode: "private",
-      orders: [this.id(reference)],
+      orders: [await this.id(reference)],
     });
     return { url };
   }
   async sync(reference: string) {
-    const id = this.id(reference);
+    const id = await this.id(reference);
     const data = await this.client.post<Record<string, RemoteStatus>>("shipment/tracking", {
       orders: [id],
     });
-    this.apply(id, data[id], true);
+    await this.apply(id, data[id], true);
     return this.find(reference);
   }
   /** Webhooks podem repetir ou chegar fora de ordem; o estado final não volta atrás. */
-  apply(id: string, data?: RemoteStatus, confirmed = false) {
+  async apply(id: string, data?: RemoteStatus, confirmed = false) {
     if (typeof data?.status !== "string") return;
     // Um "pending" atrasado reabriria a compra: só vale quando consultado agora.
     if (data.status === "pending" && !confirmed) return;
     const status = data.status === "pending" ? "cart" : data.status;
-    this.db.run(
+    await this.db.run(
       `UPDATE shipments SET status=?,tracking=COALESCE(?,tracking),updated_at=datetime('now')
        WHERE melhor_envio_id=? AND status NOT IN ('delivered','canceled','cancelled')`,
       [status, data.tracking ?? null, id],

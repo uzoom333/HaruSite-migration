@@ -1,0 +1,39 @@
+// API da Haru no Cloudflare Workers, com D1 (banco) e KV (cache).
+// Primeira vez: veja "Cloudflare" no README.md desta pasta.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "haru-api",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "alias": {
+    "@nestjs/microservices": "./worker/optional.mjs",
+    "@nestjs/microservices/microservices-module": "./worker/optional.mjs",
+    "@nestjs/websockets/socket-module": "./worker/optional.mjs"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "haru",
+      // Saída de: npx wrangler d1 create haru
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      // Saída de: npx wrangler kv namespace create CACHE
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  // Valores não secretos. Os secretos (ADMIN_KEY, MELHOR_ENVIO_CLIENT_SECRET...)
+  // vão por: npx wrangler secret put NOME (local: arquivo .dev.vars).
+  "vars": {
+    "WEB_ORIGIN": "http://localhost:3000",
+    "COOKIE_SECURE": "true",
+    "CLIENT_IP_HEADER": "cf-connecting-ip",
+    "MELHOR_ENVIO_ENV": "sandbox"
+  },
+  "observability": { "enabled": true }
+}

@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  type DynamicModule,
   Get,
+  Injectable,
   Module,
   Param,
   Put,
@@ -12,7 +14,8 @@ import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { IsInt, IsString, Matches, Max, Min } from "class-validator";
 import type { Request, Response } from "express";
-import { DatabaseService } from "./database.service";
+import { Database } from "./database";
+import { Cache } from "./cache";
 import { CatalogService } from "./catalog.service";
 import { CartService } from "./cart.service";
 import { PostalService } from "./postal.service";
@@ -37,10 +40,10 @@ class StoreController {
     private readonly catalog: CatalogService,
     private readonly cart: CartService,
     private readonly postal: PostalService,
-    private readonly db: DatabaseService,
+    private readonly db: Database,
   ) {}
   @Get("health") async health() {
-    this.db.first("SELECT 1");
+    await this.db.first("SELECT 1");
     return { status: "ok", database: "connected" };
   }
   @Get("products") products() {
@@ -70,8 +73,31 @@ class StoreController {
     );
   }
 }
-@Module({
-  imports: [ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }])],
+export interface Drivers {
+  database: Database;
+  cache: Cache;
+}
+
+/**
+ * Atrás do Cloudflare o socket não traz o IP do cliente: sem isto, todos os
+ * visitantes dividiriam o mesmo limite. CLIENT_IP_HEADER só deve ser configurada
+ * onde um proxy confiável sobrescreve o header (no Worker, cf-connecting-ip).
+ */
+@Injectable()
+class ClientThrottlerGuard extends ThrottlerGuard {
+  protected async getTracker(req: Record<string, any>): Promise<string> {
+    const header = process.env.CLIENT_IP_HEADER?.toLowerCase();
+    const value = header ? req.headers?.[header] : undefined;
+    return typeof value === "string" && value ? value : req.ip;
+  }
+}
+
+@Module({})
+export class AppModule {
+  static register(drivers: Drivers): DynamicModule {
+    return {
+      module: AppModule,
+      imports: [ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }])],
   controllers: [
     StoreController,
     ShippingController,
@@ -79,7 +105,8 @@ class StoreController {
     ShipmentController,
   ],
   providers: [
-    DatabaseService,
+    { provide: Database, useValue: drivers.database },
+    { provide: Cache, useValue: drivers.cache },
     CatalogService,
     CartService,
     PostalService,
@@ -87,7 +114,8 @@ class StoreController {
     ShippingService,
     ShipmentService,
     AdminGuard,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: ClientThrottlerGuard },
   ],
-})
-export class AppModule {}
+    };
+  }
+}

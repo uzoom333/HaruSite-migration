@@ -34,7 +34,7 @@ before(async () => {
   assert.equal(m.status, 0, m.stderr);
   db = new DatabaseSync(path.join(ROOT, FILE));
   db.exec("UPDATE variants SET weight_g=100,width_cm=12,height_cm=4,length_cm=25 WHERE sku='HARU-ESCOVA'");
-  app = await require('../dist/bootstrap').createApp();
+  app = await require('../dist/local').createLocalApp();
   await app.init();
   server = app.getHttpServer();
 });

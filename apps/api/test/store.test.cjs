@@ -20,7 +20,7 @@ before(async()=>{
  const migration=spawnSync(process.execPath,['scripts/migrate.cjs'],{env:process.env,encoding:'utf8'});
  assert.equal(migration.status,0,migration.stderr);
  db=new DatabaseSync(arquivo);
- const {createApp}=require('../dist/bootstrap');app=await createApp();await app.init();server=app.getHttpServer();
+ const {createLocalApp}=require('../dist/local');app=await createLocalApp();await app.init();server=app.getHttpServer();
 });
 after(async()=>{await app?.close();db?.close();});
 const mutate=(agent,body)=>agent.put('/api/cart/items').set('X-Haru-Request','1').send(body);
@@ -57,11 +57,14 @@ test('saldo confirmado limita quantidade; remoção continua possível com estoq
  }finally{ajustar.run(null,'HARU-ESCOVA');}
 });
 test('consultas de CEP validam formato e tratam sucesso, inexistência e falha externa',async()=>{
- const {PostalService}=require('../dist/postal.service');const svc=new PostalService();const original=global.fetch;
+ const {PostalService}=require('../dist/postal.service');const {MemoryCache}=require('../dist/cache');const svc=new PostalService(new MemoryCache());const original=global.fetch;
  await assert.rejects(()=>svc.lookup('abc'),{status:400});
  try{
   global.fetch=async()=>({ok:true,json:async()=>({localidade:'Goiânia',uf:'GO'})});assert.equal((await svc.lookup('74000000')).shippingAvailable,false);
   global.fetch=async()=>({ok:true,json:async()=>({erro:true})});await assert.rejects(()=>svc.lookup('00000000'),{status:404});
-  global.fetch=async()=>{throw new Error('timeout');};await assert.rejects(()=>svc.lookup('74000000'),{status:503});
+  global.fetch=async()=>{throw new Error('timeout');};await assert.rejects(()=>svc.lookup('74000001'),{status:503});
+  // Do cache, sem rede: o endereço achado e o CEP inexistente.
+  assert.equal((await svc.lookup('74000000')).city,'Goiânia');
+  await assert.rejects(()=>svc.lookup('00000000'),{status:404});
  }finally{global.fetch=original;}
 });

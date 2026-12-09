@@ -101,8 +101,8 @@ export class MelhorEnvioController {
     private readonly shipments: ShipmentService,
   ) {}
   @Post("connect") @HttpCode(200) @UseGuards(AdminGuard)
-  connect() {
-    return { url: this.client.authorizeUrl() };
+  async connect() {
+    return { url: await this.client.authorizeUrl() };
   }
   @Get("callback")
   async callback(@Query("code") code: unknown, @Query("state") state: unknown) {
@@ -112,7 +112,7 @@ export class MelhorEnvioController {
     return { connected: true };
   }
   @Post("webhook") @HttpCode(200)
-  webhook(@Req() req: RawBodyRequest<Request>) {
+  async webhook(@Req() req: RawBodyRequest<Request>) {
     const secret = process.env.MELHOR_ENVIO_CLIENT_SECRET;
     const signature = req.headers["x-me-signature"];
     if (!secret || !req.rawBody || typeof signature !== "string")
@@ -121,7 +121,7 @@ export class MelhorEnvioController {
     const expected = createHmac("sha256", secret).update(req.rawBody).digest("base64");
     if (!sameText(signature, expected)) throw new UnauthorizedException();
     const data = (req.body as { data?: { id?: unknown; status?: string; tracking?: string } })?.data;
-    if (typeof data?.id === "string") this.shipments.apply(data.id, data);
+    if (typeof data?.id === "string") await this.shipments.apply(data.id, data);
     return { received: true };
   }
 }

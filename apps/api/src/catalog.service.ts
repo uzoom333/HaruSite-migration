@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { DatabaseService } from "./database.service";
+import { Database } from "./database";
 import type { Product } from "@haru/contracts";
 
 // Nove mantém a regra da v5.5 enquanto o estoque comercial não foi informado.
@@ -12,12 +12,12 @@ export const PRODUCT_SELECT = `SELECT p.id, p.slug, p.name, p.image, v.sku,
  FROM products p JOIN variants v ON v.product_id=p.id WHERE p.active=1`;
 @Injectable()
 export class CatalogService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: Database) {}
   async list(): Promise<Product[]> {
-    return this.db.all<Product>(PRODUCT_SELECT + " ORDER BY p.id, v.sku");
+    return await this.db.all<Product>(PRODUCT_SELECT + " ORDER BY p.id, v.sku");
   }
   async bySlug(slug: string): Promise<Product> {
-    const item = this.db.first<Product>(PRODUCT_SELECT + " AND p.slug=?", [
+    const item = await this.db.first<Product>(PRODUCT_SELECT + " AND p.slug=?", [
       slug,
     ]);
     if (!item) throw new NotFoundException("Produto não encontrado");

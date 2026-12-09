@@ -5,11 +5,14 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { Request, Response, NextFunction } from "express";
-import { AppModule } from "./app.module";
+import { AppModule, type Drivers } from "./app.module";
 
-/** Compartilhada com testes para exercitar a mesma validação e política HTTP de produção. */
-export async function createApp() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+/**
+ * A mesma aplicação roda no Worker (D1 + KV) e localmente (SQLite + memória):
+ * só os drivers mudam. Os testes exercitam a mesma validação e política HTTP.
+ */
+export async function createApp(drivers: Drivers) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.register(drivers), {
     logger: ["error", "warn"],
     bodyParser: true,
     // A assinatura do webhook é calculada sobre os bytes recebidos.

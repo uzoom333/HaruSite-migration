@@ -1,6 +1,6 @@
-import { createApp } from "./bootstrap";
+import { createLocalApp } from "./local";
 async function main() {
-  const app = await createApp();
+  const app = await createLocalApp();
   await app.listen(
     Number(process.env.API_PORT || 3001),
     process.env.API_HOST || "127.0.0.1",

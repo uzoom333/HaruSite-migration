@@ -5,7 +5,7 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { createHash, randomBytes } from "node:crypto";
-import { DatabaseService } from "./database.service";
+import { Database } from "./database";
 
 const HOSTS = {
   sandbox: "https://sandbox.melhorenvio.com.br",
@@ -29,7 +29,7 @@ const sha = (value: string) =>
 @Injectable()
 export class MelhorEnvioClient {
   private refreshing?: Promise<string>;
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: Database) {}
 
   get environment(): keyof typeof HOSTS {
     const value = process.env.MELHOR_ENVIO_ENV || "sandbox";
@@ -44,10 +44,10 @@ export class MelhorEnvioClient {
   }
 
   /** Início do OAuth. O state é de uso único e expira em dez minutos. */
-  authorizeUrl(): string {
+  async authorizeUrl(): Promise<string> {
     const state = randomBytes(32).toString("hex");
-    this.db.run("DELETE FROM oauth_states WHERE expires_at<?", [Date.now()]);
-    this.db.run("INSERT INTO oauth_states(state_hash,expires_at) VALUES(?,?)", [
+    await this.db.run("DELETE FROM oauth_states WHERE expires_at<?", [Date.now()]);
+    await this.db.run("INSERT INTO oauth_states(state_hash,expires_at) VALUES(?,?)", [
       sha(state),
       Date.now() + 600000,
     ]);
@@ -61,7 +61,7 @@ export class MelhorEnvioClient {
     return `${HOSTS[this.environment]}/oauth/authorize?${query}`;
   }
   async finishAuthorization(code: string, state: string): Promise<void> {
-    const { changes } = this.db.run(
+    const { changes } = await this.db.run(
       "DELETE FROM oauth_states WHERE state_hash=? AND expires_at>=?",
       [sha(state), Date.now()],
     );
@@ -97,7 +97,7 @@ export class MelhorEnvioClient {
     }
     if (!data.access_token || !data.refresh_token || !data.expires_in)
       throw new ServiceUnavailableException("Resposta de autorização inválida");
-    this.db.run(
+    await this.db.run(
       `INSERT INTO oauth_tokens(environment,access_token,refresh_token,expires_at) VALUES(?,?,?,?)
        ON CONFLICT(environment) DO UPDATE SET access_token=excluded.access_token,
        refresh_token=excluded.refresh_token, expires_at=excluded.expires_at`,
@@ -110,7 +110,11 @@ export class MelhorEnvioClient {
     );
     return data.access_token;
   }
-  /** Uma renovação por vez: o refresh token pode ser trocado a cada uso. */
+  /**
+   * Uma renovação por vez: o refresh token pode ser trocado a cada uso.
+   * No Worker a trava vale por instância; duas instâncias renovando juntas fazem
+   * uma delas falhar uma vez, e a próxima requisição já lê o token novo do D1.
+   */
   private refresh(row: TokenRow): Promise<string> {
     this.refreshing ??= this.requestToken({
       grant_type: "refresh_token",
@@ -120,7 +124,7 @@ export class MelhorEnvioClient {
     });
     return this.refreshing;
   }
-  private row(): TokenRow | undefined {
+  private row(): Promise<TokenRow | undefined> {
     return this.db.first<TokenRow>(
       "SELECT access_token,refresh_token,expires_at FROM oauth_tokens WHERE environment=?",
       [this.environment],
@@ -128,7 +132,7 @@ export class MelhorEnvioClient {
   }
   private async token(): Promise<string> {
     if (process.env.MELHOR_ENVIO_TOKEN) return process.env.MELHOR_ENVIO_TOKEN;
-    const row = this.row();
+    const row = await this.row();
     if (!row) throw new ServiceUnavailableException("Melhor Envio não conectado");
     // Renova com folga: o refresh token vale mais que o de acesso, mas também expira.
     return row.expires_at - Date.now() < 5 * DAY ? this.refresh(row) : row.access_token;
@@ -156,7 +160,7 @@ export class MelhorEnvioClient {
     const used = await this.token();
     let response = await send(used);
     if (response.status === 401 && !process.env.MELHOR_ENVIO_TOKEN) {
-      const row = this.row()!;
+      const row = (await this.row())!;
       // Outra requisição pode já ter renovado enquanto esta esperava.
       response = await send(
         row.access_token !== used ? row.access_token : await this.refresh(row),
