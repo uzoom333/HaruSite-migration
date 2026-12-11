@@ -166,8 +166,12 @@ export class MelhorEnvioClient {
         row.access_token !== used ? row.access_token : await this.refresh(row),
       );
     }
-    if (response.status >= 500)
+    if (response.status >= 500) {
+      // Só o começo da resposta: basta para achar a causa, e o pedido enviado não é registrado.
+      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      console.error(`Melhor Envio ${response.status} em ${path}: ${detail}`);
       throw new UnknownOutcomeError("Melhor Envio indisponível");
+    }
     let data: unknown;
     try {
       data = await response.json();

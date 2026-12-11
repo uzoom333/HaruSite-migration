@@ -25,7 +25,7 @@ before(async () => {
   Object.assign(process.env, {
     DATABASE_FILE: FILE, WEB_ORIGIN: 'http://localhost:3000,https://loja.example', ADMIN_KEY: KEY,
     MELHOR_ENVIO_ENV: 'sandbox', MELHOR_ENVIO_USER_AGENT: 'Teste (teste@example.com)', MELHOR_ENVIO_TOKEN: '',
-    MELHOR_ENVIO_SERVICES: '', MELHOR_ENVIO_CLIENT_ID: '1', MELHOR_ENVIO_CLIENT_SECRET: 'segredo',
+    MELHOR_ENVIO_SERVICES: '', MELHOR_ENVIO_SANDBOX_AGENCY: '1', MELHOR_ENVIO_CLIENT_ID: '1', MELHOR_ENVIO_CLIENT_SECRET: 'segredo',
     MELHOR_ENVIO_REDIRECT_URI: 'https://api.example/api/melhor-envio/callback', SHIP_FROM_CEP: '74000-000',
     SHIP_FROM_NAME: 'Loja', SHIP_FROM_DOCUMENT: '00000000000', SHIP_FROM_COMPANY_DOCUMENT: '', SHIP_FROM_ADDRESS: 'Rua', SHIP_FROM_NUMBER: '1',
     SHIP_FROM_DISTRICT: 'Centro', SHIP_FROM_CITY: 'Goiânia', SHIP_FROM_UF: 'GO',
@@ -113,6 +113,9 @@ test('etiqueta: criar, comprar uma vez, gerar, imprimir e rastrear', async () =>
   handler = remote;
   await post('/shipments', order).expect(401);
   assert.equal((await admin('/shipments', order).expect(201)).body.status, 'cart');
+  const cart = calls.find(c => c.url.endsWith('/me/cart')).body;
+  assert.equal(cart.agency, 1);
+  assert.equal(cart.from.document, '00000000000');
   await admin('/shipments', order).expect(409);
   const buys = await Promise.all([admin('/shipments/haru-1/buy'), admin('/shipments/haru-1/buy')]);
   assert.deepEqual(buys.map(r => r.status).sort(), [200, 409]);

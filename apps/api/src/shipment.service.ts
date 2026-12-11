@@ -53,7 +53,8 @@ export class ShipmentService {
       name: e.SHIP_FROM_NAME,
       phone: e.SHIP_FROM_PHONE,
       email: e.SHIP_FROM_EMAIL,
-      document: e.SHIP_FROM_DOCUMENT,
+      // A API pede um ou outro: CNPJ para empresa, CPF para pessoa física.
+      document: e.SHIP_FROM_COMPANY_DOCUMENT ? undefined : e.SHIP_FROM_DOCUMENT,
       company_document: e.SHIP_FROM_COMPANY_DOCUMENT || undefined,
       address: e.SHIP_FROM_ADDRESS,
       number: e.SHIP_FROM_NUMBER,
@@ -69,6 +70,15 @@ export class ShipmentService {
     if (missing.length || (!from.document && !from.company_document))
       throw new ServiceUnavailableException("Remetente incompleto: confira as variáveis SHIP_FROM_*");
     return from;
+  }
+
+  /**
+   * O sandbox responde 500 a envios dos Correios sem agência (visto em 11/12/2026);
+   * com a agência 1 aceita. Em produção a documentação pede para não informar.
+   */
+  private agency(): number | undefined {
+    const id = Number(process.env.MELHOR_ENVIO_SANDBOX_AGENCY);
+    return this.client.environment === "sandbox" && id > 0 ? id : undefined;
   }
 
   async find(reference: string): Promise<Shipment> {
@@ -105,6 +115,7 @@ export class ShipmentService {
     try {
       const created = await this.client.post<{ id?: string; price?: string | number }>("cart", {
         service: serviceId,
+        agency: this.agency(),
         from,
         to: {
           name: to.name,

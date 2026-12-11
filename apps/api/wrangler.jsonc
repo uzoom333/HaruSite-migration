@@ -16,7 +16,7 @@
       "binding": "DB",
       "database_name": "haru",
       // Saída de: npx wrangler d1 create haru
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5024cd55-32b1-451e-afa5-6e991b3f1e40",
       "migrations_dir": "migrations"
     }
   ],
@@ -24,7 +24,7 @@
     {
       "binding": "CACHE",
       // Saída de: npx wrangler kv namespace create CACHE
-      "id": "00000000000000000000000000000000"
+      "id": "e96ff6bf266046c797eaf760f5ea692b"
     }
   ],
   // Valores não secretos. Os secretos (ADMIN_KEY, MELHOR_ENVIO_CLIENT_SECRET...)
@@ -33,7 +33,9 @@
     "WEB_ORIGIN": "http://localhost:3000",
     "COOKIE_SECURE": "true",
     "CLIENT_IP_HEADER": "cf-connecting-ip",
-    "MELHOR_ENVIO_ENV": "sandbox"
+    "MELHOR_ENVIO_ENV": "sandbox",
+    // Só vale no sandbox, que recusa Correios sem agência. Ignorada em produção.
+    "MELHOR_ENVIO_SANDBOX_AGENCY": "1"
   },
   "observability": { "enabled": true }
 }
